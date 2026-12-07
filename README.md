@@ -9,13 +9,13 @@ built for QGIS 4 (Qt6) and also running on QGIS 3.40:
 | GeoDrafter Pro Swipe | ArcGIS Pro-style swipe: drag in the map to peel a layer back and see what is underneath | https://geodrafter.com/qgis/pro-swipe/ |
 | GeoDrafter Measure | Geodesic distance, area and radius, saved as a layer | https://geodrafter.com/qgis/measure/ |
 | GeoDrafter Coordinate Finder and Converter | Positions in any CRS, DD, DMS, DDM, UTM and MGRS; go to a typed coordinate | https://geodrafter.com/qgis/coordinate-finder-and-converter/ |
-| GeoDrafter Catchment (experimental) | Click a position and get the area that drains to it, from precomputed 10 m flow directions for Denmark, with snapping to streams | https://geodrafter.com/qgis/catchment/ |
+| GeoDrafter Catchment | Click a position and get the area that drains to it, from precomputed 10 m flow directions for Denmark, with snapping to streams | https://geodrafter.com/qgis/catchment/ |
 | GeoDrafter Stream Survey (experimental) | Stream cross-section surveys from Emlid Flow and other GNSS files: stationing, profiles, terrain extension from the Danish elevation model, export | https://geodrafter.com/qgis/stream-survey/ |
 
 Install them from the QGIS Plugin Manager (search for "GeoDrafter").
 GeoDrafter Catchment is not in the official catalogue: add the plugin repository
 `https://raw.githubusercontent.com/hrosenskjold/GeoDrafter-QGIS-Plugins/main/plugins.xml`
-under Plugins ▸ Manage and Install Plugins ▸ Settings, and tick "Show also experimental plugins".
+under Plugins ▸ Manage and Install Plugins ▸ Settings.
 Bugs and ideas: [issues](https://github.com/hrosenskjold/GeoDrafter-QGIS-Plugins/issues).
 
 ## Layout
