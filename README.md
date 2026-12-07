@@ -9,6 +9,7 @@ built for QGIS 4 (Qt6) and also running on QGIS 3.40:
 | GeoDrafter Pro Swipe | ArcGIS Pro-style swipe: drag in the map to peel a layer back and see what is underneath | https://geodrafter.com/qgis/pro-swipe/ |
 | GeoDrafter Measure | Geodesic distance, area and radius, saved as a layer | https://geodrafter.com/qgis/measure/ |
 | GeoDrafter Coordinate Finder and Converter | Positions in any CRS, DD, DMS, DDM, UTM and MGRS; go to a typed coordinate | https://geodrafter.com/qgis/coordinate-finder-and-converter/ |
+| GeoDrafter Catchment (experimental) | Click a position and get the area that drains to it, from precomputed 10 m flow directions for Denmark, with snapping to streams | https://geodrafter.com/qgis/catchment/ |
 | GeoDrafter Stream Survey (experimental) | Stream cross-section surveys from Emlid Flow and other GNSS files: stationing, profiles, terrain extension from the Danish elevation model, export | https://geodrafter.com/qgis/stream-survey/ |
 
 Install them from the QGIS Plugin Manager (search for "GeoDrafter").
@@ -20,6 +21,7 @@ Bugs and ideas: [issues](https://github.com/hrosenskjold/GeoDrafter-QGIS-Plugins
 - `geodrafter_common/` – shared About dialog, toolbar/menu helpers and metadata checks; copied into every plugin zip
   (each plugin folder has a `geodrafter_common` symlink to it)
 - `tools/` – `build_zip.py` (installable zips) and `check_qt_imports.py` (only `qgis.PyQt`, never PyQt5/PyQt6 directly)
+- `tools/catchment_data/` – how the data of GeoDrafter Catchment is built (see `HOWTO.md` there)
 
 ```
 make check            # flake8 + Qt import check + pytest
