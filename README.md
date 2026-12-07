@@ -13,6 +13,9 @@ built for QGIS 4 (Qt6) and also running on QGIS 3.40:
 | GeoDrafter Stream Survey (experimental) | Stream cross-section surveys from Emlid Flow and other GNSS files: stationing, profiles, terrain extension from the Danish elevation model, export | https://geodrafter.com/qgis/stream-survey/ |
 
 Install them from the QGIS Plugin Manager (search for "GeoDrafter").
+GeoDrafter Catchment is not in the official catalogue: add the plugin repository
+`https://raw.githubusercontent.com/hrosenskjold/GeoDrafter-QGIS-Plugins/main/plugins.xml`
+under Plugins ▸ Manage and Install Plugins ▸ Settings, and tick "Show also experimental plugins".
 Bugs and ideas: [issues](https://github.com/hrosenskjold/GeoDrafter-QGIS-Plugins/issues).
 
 ## Layout
