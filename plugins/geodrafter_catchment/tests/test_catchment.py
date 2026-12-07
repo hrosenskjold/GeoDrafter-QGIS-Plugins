@@ -27,7 +27,6 @@ def test_metadata_ok():
     assert check_metadata(meta) == []
     assert meta["name"] == "GeoDrafter Catchment"
     assert meta["homepage"] == "https://geodrafter.com/qgis/catchment/"
-    assert meta["experimental"] == "True"
     assert os.path.isfile(os.path.join(PLUGIN_DIR, meta["icon"]))
 
 

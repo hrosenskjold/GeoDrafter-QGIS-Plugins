@@ -7,7 +7,7 @@
 
 In QGIS: Plugins > Manage and Install Plugins > Settings > Add..., with the address of the file
 (REPOSITORY_URL below). The zips (tools/build_zip.py) are files of the release ZIP_RELEASE of the
-public repository.
+public repository, uploaded as <name>.zip (without the version).
 """
 
 import os
@@ -34,7 +34,8 @@ def entry(name):
     problems = check_metadata(meta)
     if problems:
         raise SystemExit("%s: metadata problems:\n  %s" % (name, "\n  ".join(problems)))
-    zip_name = "%s-%s.zip" % (name, meta["version"])
+    # QGIS takes the plugin folder from the file name up to its first dot, so no version in it
+    zip_name = "%s.zip" % name
     lines = ["  <pyqgis_plugin name=%s version=%s plugin_id=%s>"
              % (quoteattr(meta["name"]), quoteattr(meta["version"]), quoteattr(name))]
     for tag, key in FIELDS:

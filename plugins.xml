@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <plugins>
-  <pyqgis_plugin name="GeoDrafter Catchment" version="0.1.0" plugin_id="geodrafter_catchment">
+  <pyqgis_plugin name="GeoDrafter Catchment" version="0.1.1" plugin_id="geodrafter_catchment">
     <description>Click a position on the map and get the area that drains to it. Works on precomputed, hydrologically conditioned flow directions, so the answer comes at once – with optional snapping to streams.</description>
     <about>Click where the water leaves and get the catchment (watershed) of that position as a polygon with its area. The plugin reads precomputed flow directions on a 10 m grid, so there is nothing to compute first and no other plugin to install. The flow directions come from a hydrologically conditioned terrain model: culverts and bridges are cut through road embankments, mapped streams are burnt in and depressions are filled, so the catchment does not stop at the first road. Snap to stream moves the outlet to the nearest stream – a line layer of your own (for example INSPIRE or GeoDanmark watercourses) or the flow paths computed from the terrain – so you do not have to hit the exact cell; switch it off to get the catchment of exactly the cell you click. The data is downloaded once for the area you work in and kept in your QGIS profile. Area with data: Denmark (about 41,500 km², Bornholm included). Results are topographic catchments: drains and sewers are not part of the model, and catchments under about 10 ha are coarse at 10 m. Built for QGIS 4 (Qt6), also runs on QGIS 3.40.</about>
-    <version>0.1.0</version>
+    <version>0.1.1</version>
     <qgis_minimum_version>3.40</qgis_minimum_version>
     <qgis_maximum_version>4.99</qgis_maximum_version>
     <homepage>https://geodrafter.com/qgis/catchment/</homepage>
@@ -12,10 +12,11 @@
     <tracker>https://github.com/hrosenskjold/GeoDrafter-QGIS-Plugins/issues</tracker>
     <repository>https://github.com/hrosenskjold/GeoDrafter-QGIS-Plugins</repository>
     <tags>catchment,watershed,drainage basin,upstream area,hydrology,flow direction,d8,streams,snap,terrain,dem,opland,denmark,qgis4,qt6</tags>
-    <experimental>True</experimental>
+    <experimental>False</experimental>
     <deprecated>False</deprecated>
-    <changelog>0.1.0 (2026-12-06): First experimental version – click for a catchment from precomputed 10 m flow directions, snapping to a stream layer or to computed flow paths, data for Denmark.</changelog>
-    <file_name>geodrafter_catchment-0.1.0.zip</file_name>
-    <download_url>https://github.com/hrosenskjold/GeoDrafter-QGIS-Plugins/releases/download/plugin-repo/geodrafter_catchment-0.1.0.zip</download_url>
+    <changelog>0.1.1 (2026-12-07): Data for all of Denmark; installed from the GeoDrafter plugin repository (plugins.xml).
+0.1.0 (2026-12-06): First experimental version – click for a catchment from precomputed 10 m flow directions, snapping to a stream layer or to computed flow paths, data for Denmark.</changelog>
+    <file_name>geodrafter_catchment.zip</file_name>
+    <download_url>https://github.com/hrosenskjold/GeoDrafter-QGIS-Plugins/releases/download/plugin-repo/geodrafter_catchment.zip</download_url>
   </pyqgis_plugin>
 </plugins>
