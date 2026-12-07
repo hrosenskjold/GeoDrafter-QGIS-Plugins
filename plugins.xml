@@ -16,7 +16,7 @@
     <deprecated>False</deprecated>
     <changelog>0.1.1 (2026-12-07): Data for all of Denmark; installed from the GeoDrafter plugin repository (plugins.xml).
 0.1.0 (2026-12-06): First experimental version – click for a catchment from precomputed 10 m flow directions, snapping to a stream layer or to computed flow paths, data for Denmark.</changelog>
-    <file_name>geodrafter_catchment-0.1.1.zip</file_name>
-    <download_url>https://github.com/hrosenskjold/GeoDrafter-QGIS-Plugins/releases/download/plugin-repo/geodrafter_catchment-0.1.1.zip</download_url>
+    <file_name>geodrafter_catchment.zip</file_name>
+    <download_url>https://github.com/hrosenskjold/GeoDrafter-QGIS-Plugins/releases/download/plugin-repo/geodrafter_catchment.zip</download_url>
   </pyqgis_plugin>
 </plugins>
