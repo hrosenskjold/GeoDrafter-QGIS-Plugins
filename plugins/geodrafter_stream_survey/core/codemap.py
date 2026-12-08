@@ -49,6 +49,7 @@ KEYWORDS = {
                    "drop"],
     "drain_outlet": ["drænudløb", "drænrør", "dræn", "drain outlet", "drain", "outfall"],
     "staff_gauge": ["skalapæl", "vandstandspæl", "pegel", "staff gauge", "gauge", "gage"],
+    "manhole": ["brønd", "brønddæksel", "brøndbund", "dæksel", "manhole", "manhole cover", "inspection chamber"],
     "knick": ["knækpunkt", "knæk", "break point", "breakpoint", "break", "grade break"],
     "other": ["andet", "diverse", "other", "misc"],
 }
@@ -67,6 +68,7 @@ ABBREVIATIONS = {
     "weir_crest": ["STY", "ST", "WEIR", "OL", "WR"],
     "drain_outlet": ["DR", "DRN", "DU", "DRAIN"],
     "staff_gauge": ["SP", "GAUGE", "SG", "VP"],
+    "manhole": ["BRN", "BRD", "MH"],
     "knick": ["K", "BRK", "KN", "KNK"],
     "other": ["X", "MISC", "AND"],
 }

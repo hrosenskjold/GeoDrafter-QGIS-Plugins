@@ -22,6 +22,7 @@ POINT_TYPES = (
     "weir_crest",     # weir / drop crest (styrt, overløbskant)
     "drain_outlet",   # drain outlet (drænudløb)
     "staff_gauge",    # staff gauge (skalapæl)
+    "manhole",        # manhole: cover, bottom, sediment, terrain at its pipes (brønd)
     "knick",          # break point in the profile (knækpunkt)
     "other",
 )
@@ -85,6 +86,16 @@ class SurveyPoint:
             if key == want or (len(key) == 10 and want.startswith(key)):
                 return str(v).strip()
         return ""
+
+    def set_attribute(self, name, value):
+        """Set a code attribute: in the column ``attribute`` reads it from, else a new column ``name``."""
+        want = name.strip().lower()
+        for k in self.extra:
+            key = k.strip().lower()
+            if key == want or (len(key) == 10 and want.startswith(key)):
+                self.extra[k] = value
+                return
+        self.extra[name] = value
 
 
 @dataclass

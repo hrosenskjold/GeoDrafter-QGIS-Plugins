@@ -145,16 +145,39 @@ def read_emlid_csv(path, columns=None, text=None):
     return s
 
 
+def _field_separator(lines, layout, comment):
+    """Separator of a header-less field text file: whitespace unless the first data line only splits
+    into enough fields (up to Easting/Northing) with ; tab | or ,."""
+    keys = [k for k in layout if k]
+    need = max(layout.index(k) for k in ("x", "y") if k in keys) + 1 if "x" in keys or "y" in keys else 2
+    for ln in lines:
+        s = ln.strip()
+        if not s or (comment and s[0] in comment):
+            continue
+        words = s.split()
+        for sep in ("\t", ";", "|", ","):
+            if sep not in s or len(s.split(sep)) < need:
+                continue
+            if sep == "," and len(words) >= need and not all(w.endswith(",") for w in words[:need - 1]):
+                continue                              # "12,34 56,78": decimal commas, not a separator
+            return sep
+        return None
+    return None
+
+
 def read_field_text(path, layout, separator=None, comment="#*;", text=None):
     """Header-less field text file, columns by position.
 
-    ``separator`` None = any run of whitespace. Fields may be skipped with None
-    in ``layout``; fields after the last layout key are kept in ``extra``.
+    ``separator`` None = found from the first line (whitespace, or ; tab | , when the line only splits
+    with one of them). Fields may be skipped with None in ``layout``; fields after the last layout key
+    are kept in ``extra``.
     """
     text = read_text_file(path) if text is None else text
     if isinstance(layout, str):
         layout = LAYOUTS[layout.upper()]
     survey = Survey(source=os.path.basename(path), reader="field_text")
+    if separator is None:
+        separator = _field_separator(text.splitlines(), layout, comment)
     skipped = 0
     for ln in text.splitlines():
         s = ln.strip()

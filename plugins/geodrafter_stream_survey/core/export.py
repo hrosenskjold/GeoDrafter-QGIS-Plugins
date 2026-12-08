@@ -26,6 +26,8 @@ import io
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
+from .terrain import shape_points
+
 
 @dataclass
 class SectionData:
@@ -36,6 +38,7 @@ class SectionData:
     normal: Tuple[float, float]
     points: list = field(default_factory=list)
     status: str = ""
+    deck: list = field(default_factory=list)   # a bridge: its deck points [(offset, z)] measured in the section
 
 
 @dataclass
@@ -54,9 +57,12 @@ def _measured(points):
     return [e for e in points if e.source == "measured" and e.z is not None]
 
 
-def long_profile(sections: List[SectionData]):
-    """One row per section in station order: bed, water level, bank tops and terrain on both sides."""
-    rows = []
+def long_profile(sections: List[SectionData], bed_points=(), water_points=()):
+    """One row per section in station order: bed, water level, bank tops and terrain on both sides.
+    ``bed_points`` / ``water_points``: [(name, station, z)] of bed / water level points outside the sections,
+    each a row with the bed or the water level only."""
+    rows = [LongRow(name, station, z, None, None, None, None, None) for name, station, z in bed_points]
+    rows += [LongRow(name, station, None, z, None, None, None, None) for name, station, z in water_points]
     for s in sorted(sections, key=lambda s: s.station):
         m = _measured(s.points)
         beds = [e.z for e in m if e.point_type in ("bed", "knick")]
@@ -71,7 +77,7 @@ def long_profile(sections: List[SectionData]):
             max(right, key=lambda e: e.offset).z if right else None,
             min(tl, key=lambda e: e.offset).z if tl else None,
             max(tr, key=lambda e: e.offset).z if tr else None))
-    return rows
+    return sorted(rows, key=lambda r: r.station)
 
 
 def _f(v, n=3):
@@ -92,12 +98,12 @@ def sections_csv(sections, separator=";"):
     return buf.getvalue()
 
 
-def long_profile_csv(sections, separator=";"):
+def long_profile_csv(sections, separator=";", bed_points=(), water_points=()):
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=separator, lineterminator="\n")
     w.writerow(["profile_id", "station", "bed", "water_level", "bank_top_left", "bank_top_right",
                 "terrain_left", "terrain_right"])
-    for r in long_profile(sections):
+    for r in long_profile(sections, bed_points, water_points):
         w.writerow([r.id, _f(r.station, 2), _f(r.bed), _f(r.water), _f(r.bank_left), _f(r.bank_right),
                     _f(r.terrain_left), _f(r.terrain_right)])
     return buf.getvalue()
@@ -126,19 +132,24 @@ def _bank_sta(s, sta0):
     m = _measured(s.points)
     left = [e.offset for e in m if e.point_type == "bank_top" and e.offset < 0]
     right = [e.offset for e in m if e.point_type == "bank_top" and e.offset > 0]
-    pts = [e.offset for e in s.points if e.z is not None]
+    pts = [e.offset for e in shape_points(s.points)]
     lo = min(left) if left else min(pts)
     hi = max(right) if right else max(pts)
     return lo - sta0, hi - sta0
 
 
 def hecras_geometry(sections, centerline_coords, title="GeoDrafter Stream Survey", river="Stream",
-                    reach="Survey", manning=(0.06, 0.035, 0.06), version="6.00"):
-    """HEC-RAS geometry file text (``.g01``) for one reach."""
-    secs = sorted(sections, key=lambda s: s.station)
+                    reach="Survey", manning=(0.06, 0.035, 0.06), version="6.00", upstream=False):
+    """HEC-RAS geometry file text (``.g01``) for one reach. ``upstream``: the stationing grows upstream
+    (HEC-RAS still gets the sections and the reach line from upstream to downstream)."""
+    # a section needs two points with an elevation (a file without heights gives none)
+    secs = sorted([s for s in sections if len(shape_points(s.points)) >= 2],
+                  key=lambda s: s.station, reverse=upstream)
     if not secs:
-        raise ValueError("No sections to export.")
-    last = secs[-1].station
+        raise ValueError("No sections with elevations to export.")
+    if upstream:
+        centerline_coords = list(reversed(centerline_coords))
+    last = secs[-1].station          # the downstream end
     lines = ["Geom Title=%s" % title, "Program Version=%s" % version,
              "Viewing Rectangle= 0 , 1 , 1 , 0 ", ""]
     lines.append("River Reach=%-16s,%-16s" % (river[:16], reach[:16]))
@@ -151,9 +162,9 @@ def hecras_geometry(sections, centerline_coords, title="GeoDrafter Stream Survey
     lines.append("Reverse River Text= 0 ")
     lines.append("")
     for i, s in enumerate(secs):
-        rs = last - s.station
-        nxt = secs[i + 1].station - s.station if i + 1 < len(secs) else 0.0
-        pts = [e for e in s.points if e.z is not None]
+        rs = abs(last - s.station)
+        nxt = abs(secs[i + 1].station - s.station) if i + 1 < len(secs) else 0.0
+        pts = shape_points(s.points)
         sta0 = pts[0].offset
         d = _f(nxt, 2)
         lines.append("Type RM Length L Ch R = 1 ,%-8s,%s,%s,%s" % ("%.2f" % rs, d, d, d))
@@ -187,7 +198,7 @@ def mike_cross_sections(sections, river="Stream", topo_id="Survey"):
     """MIKE 11 / MIKE HYDRO River cross-section raw data (text import of the cross-section editor)."""
     out = []
     for s in sorted(sections, key=lambda s: s.station):
-        pts = [e for e in s.points if e.z is not None]
+        pts = shape_points(s.points)
         if not pts:
             continue
         m = _measured(s.points)

@@ -73,6 +73,19 @@ def features_from_geojson(fc, key_fn=watercourse_key):
     return out
 
 
+def corridor(features, points_xy, distance=25.0, key="network"):
+    """The features that pass within ``distance`` of a point, as one watercourse (``key``).
+
+    For a network without watercourse names (INSPIRE ``WatercourseLink``): the links along the survey
+    form its watercourse; ``assemble`` then follows them, preferring the link nearest the bed points
+    at a confluence."""
+    out = []
+    for f in features:
+        if any(distance_to_lines(p, [f.coords]) <= distance for p in points_xy):
+            out.append(WatercourseFeature(f.coords, key, f.attrs))
+    return out
+
+
 def _seg_dist(p, a, b):
     dx, dy = b[0] - a[0], b[1] - a[1]
     l2 = dx * dx + dy * dy
@@ -114,15 +127,22 @@ def pick_watercourse(features: Sequence[WatercourseFeature], bed_xy: Sequence[Co
     return best
 
 
-def assemble(parts: Sequence[Sequence[Coord]], tolerance=1.0, max_gap=50.0, start_near=None):
+def assemble(parts: Sequence[Sequence[Coord]], tolerance=1.0, max_gap=50.0, start_near=None, near=None):
     """Join line parts into one continuous line.
 
     Starts with the part nearest ``start_near`` (or the first) and repeatedly
     attaches the unused part whose end point is nearest either end of the chain,
     reversing it when needed. Ends closer than ``tolerance`` are merged; gaps up
     to ``max_gap`` are bridged with a straight segment (e.g. a missing piped
-    stretch); parts further away are left out. Returns (coords, used, gaps).
+    stretch); parts further away are left out. Where several parts meet the
+    chain (a confluence), the one whose points lie nearest ``near`` (the bed
+    points) is taken. Returns (coords, used, gaps).
     """
+    def remoteness(p):
+        if not near:
+            return 0.0
+        return _median([min(math.hypot(x - a, y - b) for a, b in near) for x, y in p])
+
     parts = [list(p) for p in parts if len(p) >= 2]
     if not parts:
         return [], 0, []
@@ -131,6 +151,7 @@ def assemble(parts: Sequence[Sequence[Coord]], tolerance=1.0, max_gap=50.0, star
     else:
         first = 0
     chain = parts.pop(first)
+    remote = [remoteness(p) for p in parts]
     used, gaps = 1, []
     while parts:
         head, tail = chain[0], chain[-1]
@@ -140,12 +161,14 @@ def assemble(parts: Sequence[Sequence[Coord]], tolerance=1.0, max_gap=50.0, star
                 anchor = tail if at_tail else head
                 end = p[0] if end_first else p[-1]
                 d = math.hypot(anchor[0] - end[0], anchor[1] - end[1])
-                if best is None or d < best[0]:
-                    best = (d, i, at_tail, end_first)
-        d, i, at_tail, end_first = best
+                rank = (0.0 if d <= tolerance else d, remote[i] if d <= tolerance else 0.0)
+                if best is None or rank < best[0]:
+                    best = (rank, d, i, at_tail, end_first)
+        _rank, d, i, at_tail, end_first = best
         if d > max_gap:
             break
         p = parts.pop(i)
+        remote.pop(i)
         if at_tail:
             seg = p if end_first else list(reversed(p))
             if d <= tolerance:
@@ -214,6 +237,7 @@ def watercourse_centerline(features, bed_xy, points_xy=None, margin=200.0, toler
         return None, {"reason": "no watercourse features"}
     cx = sum(p[0] for p in bed_xy) / len(bed_xy) if bed_xy else feats[0].coords[0][0]
     cy = sum(p[1] for p in bed_xy) / len(bed_xy) if bed_xy else feats[0].coords[0][1]
-    coords, used, gaps = assemble([f.coords for f in feats], tolerance, max_gap, start_near=(cx, cy))
+    coords, used, gaps = assemble([f.coords for f in feats], tolerance, max_gap, start_near=(cx, cy),
+                                  near=bed_xy)
     coords = clip_to_points(coords, points_xy or bed_xy, margin) if (points_xy or bed_xy) else coords
     return coords, {"key": key, "median": med, "parts": len(feats), "used": used, "gaps": gaps}

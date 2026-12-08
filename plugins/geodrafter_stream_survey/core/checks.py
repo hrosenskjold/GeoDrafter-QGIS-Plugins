@@ -12,6 +12,9 @@ from dataclasses import asdict, dataclass, fields
 from typing import Optional
 
 SECTION_TYPES = ("bed", "bank_top", "bank_toe", "water_level", "terrain", "knick")
+# findings that make VASP refuse the file (learned from VASP's import messages)
+VASP_BLOCKING = ("no_diameter", "manhole_no_diameter", "manhole_no_bottom", "manhole_no_inlet",
+                 "manhole_no_outlet")
 
 
 @dataclass
@@ -23,6 +26,17 @@ class Check:
     y: float = 0.0
     profile_id: str = ""
     value: Optional[float] = None
+    seqs: tuple = ()        # the points the finding is about (leaving them out of the VASP file removes it)
+
+    @property
+    def blocks_vasp(self):
+        """VASP will not import the file while this finding stands."""
+        return self.kind in VASP_BLOCKING
+
+    @property
+    def key(self):
+        """Identity of a finding across runs (to remember that the user chose to ignore it)."""
+        return "%s|%s|%s" % (self.kind, self.profile_id or "", self.message)
 
 
 @dataclass
@@ -33,7 +47,7 @@ class CheckSettings:
     max_rms_z: float = 0.03           # Elevation RMS [m]
     require_fix: bool = True          # GNSS points must be FIX
     bed_above_water_tol: float = 0.0  # bed may lie this much above the water level [m]
-    max_dhm_jump: float = 0.10        # terrain model vs bank top [m] (same as the join tolerance)
+    max_dhm_jump: float = 0.50        # terrain model vs bank top [m] (same as the terrain warning limit)
     require_water_level: bool = True
     require_bank_tops: bool = True    # a bank top on both sides
     expected_cs: str = "ETRS89 / UTM zone 32N + DVR90"
@@ -118,12 +132,14 @@ def interpolate(station, samples):
     return s[-1][1]
 
 
-def locate_structures(located, profiles, section_points):
+def locate_structures(located, profiles, section_points, bed_points=(), water_points=()):
     """StructureResults for the single points, with bed and water level interpolated from the sections.
 
-    section_points(pid) -> the points of a section (ExtPoint-like: z, point_type, source)."""
-    beds = [(pr.station, section_bed(section_points(pr.id))) for pr in profiles]
-    water = [(pr.station, section_water(section_points(pr.id))) for pr in profiles]
+    section_points(pid) -> the points of a section (ExtPoint-like: z, point_type, source).
+    bed_points / water_points: [(station, z)] of bed / water level points outside the sections, used as
+    well."""
+    beds = [(pr.station, section_bed(section_points(pr.id))) for pr in profiles] + list(bed_points)
+    water = [(pr.station, section_water(section_points(pr.id))) for pr in profiles] + list(water_points)
     out = []
     for lp in sorted(located, key=lambda lp: lp.station):
         out.append(StructureResult(lp, interpolate(lp.station, beds), interpolate(lp.station, water)))
@@ -133,18 +149,20 @@ def locate_structures(located, profiles, section_points):
 # -- rules ------------------------------------------------------------------------------------
 
 def check_sections(profiles, section_points, settings):
+    from .drawn import is_drawn
     out = []
     for pr in profiles:
         pts = section_points(pr.id)
         measured = [e for e in pts if getattr(e, "source", "measured") == "measured"]
         types = [e.point_type for e in measured]
         nx, ny = pr.normal
-        if settings.require_bank_tops:
+        drawn = is_drawn(pr)          # read from the terrain model: no bank tops or water level are measured
+        if settings.require_bank_tops and not drawn:
             for side, sign in (("left", -1), ("right", 1)):
                 if not any(e.point_type == "bank_top" and e.offset * sign > 0 for e in measured):
                     out.append(Check("warning", "no_bank_top", "Section %s: no bank top on the %s side."
                                      % (pr.id, side), pr.x + sign * 3 * nx, pr.y + sign * 3 * ny, pr.id))
-        if settings.require_water_level and "water_level" not in types:
+        if settings.require_water_level and "water_level" not in types and not drawn:
             out.append(Check("warning", "no_water_level", "Section %s: no water level." % pr.id, pr.x, pr.y,
                              pr.id))
         ws = section_water(measured)
@@ -222,6 +240,61 @@ def check_structures(structures):
     return out
 
 
+def check_pipe_diameters(points):
+    """Pipes that go into the VASP file as pipe objects need a diameter, or VASP will not import the file."""
+    from .vex import _diameter_cm, needs_diameter
+    out = []
+    for p in points:
+        if needs_diameter(p) and _diameter_cm(p) is None:
+            out.append(Check("error", "no_diameter", "Pipe %s (code %s) has no diameter – VASP cannot import "
+                             "the file without it." % (p.name or "?", p.code or "?"), p.x, p.y, seqs=(p.seq,)))
+    return out
+
+
+def check_manholes(located):
+    """What a manhole in the VASP file lacks (bottom, cover, its diameter, the main line out), and manhole
+    points that have no place in VASP's manhole record."""
+    from .vex import AUTO, manhole_diameter_cm, manhole_groups, manhole_tag, vasp_roles
+    out = []
+    for g in manhole_groups(located):
+        tags = {manhole_tag(lp.point) for lp in g}
+        anchor = next((lp for lp in g if manhole_tag(lp.point) in (400, 401)), None)
+        if anchor is None:
+            continue                              # reported below, point by point
+        p = anchor.point
+        where = "Manhole %s (station %.1f)" % (p.name or "?", anchor.station)
+        seqs = tuple(lp.point.seq for lp in g)        # leaving it out takes the whole manhole
+        if 401 not in tags:
+            out.append(Check("error", "manhole_no_bottom", "%s has no bottom – VASP cannot import the file "
+                             "without it." % where, p.x, p.y, seqs=seqs))
+        if 400 not in tags:
+            out.append(Check("warning", "manhole_no_cover", "%s has no cover." % where, p.x, p.y, seqs=seqs))
+        if not any(manhole_diameter_cm(lp.point) for lp in g if manhole_tag(lp.point) in (400, 401)):
+            out.append(Check("error", "manhole_no_diameter", "%s has no diameter – VASP cannot import the file "
+                             "without it." % where, p.x, p.y, seqs=seqs))
+        for lp in g:
+            if lp.point.extra.get(AUTO):
+                q = lp.point
+                out.append(Check("info", "manhole_auto", "%s: main line %s %s is made from main line %s %s (same "
+                                 "invert and diameter)." % (where, "out" if manhole_tag(q) == 407 else "in",
+                                                            q.name, "in" if manhole_tag(q) == 407 else "out",
+                                                            q.extra[AUTO]), q.x, q.y, seqs=(q.seq,)))
+        for tag, kind, what in ((404, "manhole_no_inlet", "in"), (407, "manhole_no_outlet", "out")):
+            if tag not in tags:
+                out.append(Check("error", kind, "%s has no main line %s – VASP needs its invert." % (where, what),
+                                 p.x, p.y, seqs=seqs))
+    roles = vasp_roles([lp for lp in located if manhole_tag(lp.point) is not None])
+    for lp in located:
+        role = roles.get(lp.point.seq)
+        if role in ("unused", "no_manhole"):
+            p = lp.point
+            why = ("has no place in VASP's manhole record (a second outlet or terrain point)" if role == "unused"
+                   else "has no manhole cover or bottom within 15 m")
+            out.append(Check("warning", "manhole_" + role, "Point %s (code %s) %s and is left out of the VASP "
+                             "file." % (p.name or "?", p.code or "?", why), p.x, p.y, seqs=(p.seq,)))
+    return out
+
+
 def run_checks(points, profiles, section_points, extended, structures, settings=None):
     """All rules; errors first, then warnings, then notes, each in survey/station order."""
     st = settings or CheckSettings()
@@ -232,4 +305,5 @@ def run_checks(points, profiles, section_points, extended, structures, settings=
 
 
 __all__ = ["Check", "CheckSettings", "StructureResult", "locate_structures", "run_checks", "interpolate",
-           "save_settings", "load_settings", "settings_from_dict"]
+           "save_settings", "load_settings", "settings_from_dict", "check_pipe_diameters", "check_manholes",
+           "VASP_BLOCKING"]

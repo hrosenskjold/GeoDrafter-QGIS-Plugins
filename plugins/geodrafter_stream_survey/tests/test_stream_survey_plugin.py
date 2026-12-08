@@ -37,9 +37,10 @@ def test_state_steps_in_order_and_reset():
     assert len(st.extended) == 2
     kinds = {c.kind for c in st.checks}
     assert "control" in kinds                         # P01-01 is a terrain control point
-    # P02 right bank 13.43 − 13.6 = −0.17 → shifted, a warning with the place
-    shifted = [c for c in st.checks if c.kind == "terrain_shifted"]
-    assert shifted and all(c.severity == "warning" and c.x > 500000 for c in shifted)
+    # P02 right bank 13.43 − 13.6 = −0.17 → joined with a shifted transition; under the warning limit
+    # (50 cm) that is no finding
+    assert st.extended[1].sides["right"].status == "adjusted" and st.extended[1].status == "ok"
+    assert not [c for c in st.checks if c.kind.startswith("terrain_")]
     st.run_centerline(station_value=1000.0)           # an earlier step again resets the later ones
     assert st.done == {"import", "centerline"} and not st.profiles and not st.extended
     st.run_profiles()
@@ -47,9 +48,14 @@ def test_state_steps_in_order_and_reset():
 
 
 def test_state_terrain_error():
-    st = run_all(SurveyState(), terrain=lambda x, y: 14.5)    # 1 m above the bank tops
+    st = run_all(SurveyState(), terrain=lambda x, y: 15.0)    # 1.5 m above the bank tops (error limit 1 m)
     assert {e.status for e in st.extended} == {"error"}
     assert any(c.severity == "error" and c.kind == "terrain_error" for c in st.checks)
+    assert all(max(abs(p.offset) for p in e.points) > 10 for e in st.extended)   # extended all the same
+    st = run_all(SurveyState(), terrain=lambda x, y: 14.2)    # about 0.7 m above: a warning, to review
+    assert {e.status for e in st.extended} == {"review"}
+    assert all(c.severity == "warning" for c in st.checks if c.kind == "terrain_shifted")
+    assert any(c.kind == "terrain_shifted" and c.x > 500000 for c in st.checks)   # with the place
 
 
 def test_import_failure_is_clear(tmp_path):
@@ -89,7 +95,7 @@ def test_geopackage_layers(qapp, tmp_path):
     load_geopackage(path, proj)
     shown = load_geopackage(path, proj)
     group = proj.layerTreeRoot().findGroup("GeoDrafter Stream Survey – survey")
-    assert group is not None and len(group.findLayers()) == len(shown) == 7
+    assert group is not None and len(group.findLayers()) == len(shown) == 8
     proj.removeAllMapLayers()
     proj.layerTreeRoot().removeAllChildren()
 
@@ -250,36 +256,45 @@ def test_state_centerline_no_watercourse_falls_back():
 
 
 @needs_qgis
-def test_inspire_features_and_own_line_in_other_crs(qapp):
+def test_inspire_features_and_own_line_in_other_crs(qapp, monkeypatch):
     from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsGeometry
     from qgis.core import QgsPointXY, QgsProject, QgsVectorLayer
-    from geodrafter_stream_survey.gui.inspire import features_in
+    from geodrafter_stream_survey.core.centerline_source import features_from_geojson
+    from geodrafter_stream_survey.gui import inspire
     from geodrafter_stream_survey.gui.plugin import line_coords
 
-    # a stand-in for the WFS layer: same handling, in WGS84
-    lay = QgsVectorLayer("LineString?crs=EPSG:4326&field=name:string&field=localId:string", "wfs", "memory")
-    to4326 = QgsCoordinateTransform(QgsCoordinateReferenceSystem("EPSG:25832"),
-                                    QgsCoordinateReferenceSystem("EPSG:4326"), QgsProject.instance())
-    feats = []
-    for wf in _synthetic_line():
-        f = QgsFeature(lay.fields())
-        f.setGeometry(QgsGeometry.fromPolylineXY([to4326.transform(QgsPointXY(x, y)) for x, y in wf.coords]))
-        f["name"] = wf.key.split(":", 1)[1]
-        feats.append(f)
-    far = QgsFeature(lay.fields())
-    far.setGeometry(QgsGeometry.fromPolylineXY([QgsPointXY(12.0, 56.0), QgsPointXY(12.1, 56.0)]))
-    far["localId"] = "far"
-    feats.append(far)
-    lay.dataProvider().addFeatures(feats)
-    got = features_in(lay, 541150, 6103300, 541300, 6103420, margin=200)
-    assert {g.key for g in got} == {"name:Synthetic Å", "name:Grøft"}       # the far one is outside
-    assert all(500000 < x < 600000 for g in got for x, _y in g.coords)       # back in EPSG:25832
+    # a stand-in for the OGC API: GeoJSON in EPSG:25832, in two pages
+    def feature(wf):
+        return {"type": "Feature", "properties": {"name": wf.key.split(":", 1)[1]},
+                "geometry": {"type": "LineString", "coordinates": [list(c) for c in wf.coords]}}
+    line = _synthetic_line()
+    pages = [{"features": [feature(wf) for wf in line[:2]],
+              "links": [{"rel": "next", "href": "https://example.invalid/items?page=2"}]},
+             {"features": [feature(line[2])], "links": []}]
+    asked = []
+
+    def fake_get(url):
+        asked.append(url.toString())
+        return pages[len(asked) - 1]
+    monkeypatch.setattr(inspire, "_get_json", fake_get)
+    fc = inspire.features_in(541150, 6103300, 541300, 6103420, margin=200)
+    assert len(asked) == 2 and "bbox=540950.00,6103100.00,541500.00,6103620.00" in asked[0]   # with the margin
+    assert asked[1].endswith("page=2")
+    got = features_from_geojson(fc)
+    assert {g.key for g in got} == {"name:Synthetic Å", "name:Grøft"} and len(got) == 3
+    assert all(500000 < x < 600000 for g in got for x, _y in g.coords)       # EPSG:25832
     st = SurveyState()
     st.run_import(EMLID)
     st.run_centerline(features=got, source="INSPIRE")
     assert st.line_fit.maximum < 1.5
     # own line layer in another CRS: the selected feature, transformed
-    lay.selectByIds([feats[0].id()])
+    lay = QgsVectorLayer("LineString?crs=EPSG:4326&field=name:string", "own", "memory")
+    to4326 = QgsCoordinateTransform(QgsCoordinateReferenceSystem("EPSG:25832"),
+                                    QgsCoordinateReferenceSystem("EPSG:4326"), QgsProject.instance())
+    f = QgsFeature(lay.fields())
+    f.setGeometry(QgsGeometry.fromPolylineXY([to4326.transform(QgsPointXY(x, y)) for x, y in line[0].coords]))
+    lay.dataProvider().addFeatures([f])
+    lay.selectByIds([next(lay.getFeatures()).id()])
     coords = line_coords(lay, prefer_selected=True)
     assert 541000 < coords[0][0] < 541300
 
@@ -363,7 +378,8 @@ def test_dock_imports_a_project_layer_and_takes_drops(qapp, tmp_path):
     # a dropped file replaces the layer
     mime = QMimeData()
     mime.setUrls([QUrl.fromLocalFile(EMLID)])
-    assert d.file_edit._decode(mime) == ("file", EMLID)
+    kind, dropped = d.file_edit._decode(mime)
+    assert kind == "file" and os.path.normpath(dropped) == os.path.normpath(EMLID)   # Qt gives / on Windows
     d.file_edit.setText(EMLID)
     assert d.survey_layer() is None
     plugin.run_step("import")

@@ -43,6 +43,7 @@ class ProfileCanvas(QWidget):
         self._drag = -1
         self._drag_pos = None
         self._box = None             # (xmin, xmax, zmin, zmax)
+        self.finding = None          # (point index or -1, offset or None, colour) of a data check finding
 
     def set_data(self, points, water=None, transition=0.0):
         self.points = list(points)
@@ -50,6 +51,11 @@ class ProfileCanvas(QWidget):
         self.transition = transition
         self.selected = -1
         self._fit()
+        self.update()
+
+    def set_finding(self, index=-1, offset=None, color="#c0392b"):
+        """Mark where a data check finding is: a ring round the point, or a dashed line at the offset."""
+        self.finding = None if index < 0 and offset is None else (index, offset, QColor(color))
         self.update()
 
     def _fit(self):
@@ -139,7 +145,7 @@ class ProfileCanvas(QWidget):
             p.setPen(QPen(COL_WATER, 2))
             p.drawLine(self.to_px(wl, wz), self.to_px(wr, wz))
         # the section line: solid where both ends are measured, dashed otherwise
-        pts = [e for e in self.points if e.z is not None]
+        pts = [e for e in self.points if e.z is not None and getattr(e, "in_line", True)]
         for a, b in zip(pts, pts[1:]):
             measured = a.source == "measured" and b.source == "measured"
             pen = QPen(COL_MEASURED if measured else COL_DHM, 2)
@@ -151,10 +157,27 @@ class ProfileCanvas(QWidget):
             if e.z is None:
                 continue
             q = self.to_px(e.offset, e.z)
+            if not getattr(e, "in_line", True):      # a water level point that is not part of the shape
+                p.setPen(QPen(QColor("#ffd400") if i == self.selected else COL_WATER, 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(q, 3.5, 3.5)
+                continue
             col = COL_MEASURED if e.source == "measured" else COL_DHM
             p.setPen(QPen(QColor("#ffd400") if i == self.selected else QColor("#ffffff"), 2))
             p.setBrush(QBrush(col))
             p.drawEllipse(q, 4.5 if e.source == "measured" else 3.0, 4.5 if e.source == "measured" else 3.0)
+        if self.finding is not None:            # the data check finding being looked at
+            index, offset, color = self.finding
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            if 0 <= index < len(self.points) and self.points[index].z is not None:
+                e = self.points[index]
+                p.setPen(QPen(color, 2.5))
+                p.drawEllipse(self.to_px(e.offset, e.z), 10.0, 10.0)
+            elif offset is not None and x0 <= offset <= x1:
+                pen = QPen(color, 2)
+                pen.setStyle(Qt.PenStyle.DashLine)
+                p.setPen(pen)
+                p.drawLine(self.to_px(offset, z0), self.to_px(offset, z1))
 
     # -- mouse ------------------------------------------------------------------------------
     def _pos(self, event):
@@ -293,6 +316,7 @@ class ProfileView(QDockWidget):
     pointMoved = pyqtSignal(str, int, float, float)
     codeChanged = pyqtSignal(str, int, str)
     dhmRemoved = pyqtSignal(str, str)
+    drawnDeleted = pyqtSignal(str)                     # a section drawn on the map is deleted
 
     COLUMN_TITLES = ("Offset", "Elevation", "Name", "Code", "Type", "Source", "Terrain model")
     COLUMNS = COLUMN_TITLES
@@ -302,6 +326,7 @@ class ProfileView(QDockWidget):
         self.setObjectName("GeoDrafterStreamSurveyProfileView")
         self.ids = []
         self.codes = []
+        self.drawn = set()
         body = QWidget()
         v = QVBoxLayout(body)
         bar = QHBoxLayout()
@@ -317,12 +342,21 @@ class ProfileView(QDockWidget):
         self.pick_button.setCheckable(True)
         self.remove_left = QPushButton(tr("Remove terrain model left"))
         self.remove_right = QPushButton(tr("Remove terrain model right"))
+        self.delete_drawn = QPushButton(tr("Delete drawn section"))
+        self.delete_drawn.setToolTip(tr("Deletes this section, drawn on the map and read from the terrain model."))
+        self.delete_drawn.setVisible(False)
         for w in (self.prev_button, self.combo, self.next_button, self.pick_button, self.info):
             bar.addWidget(w)
         bar.addStretch(1)
+        bar.addWidget(self.delete_drawn)
         bar.addWidget(self.remove_left)
         bar.addWidget(self.remove_right)
         v.addLayout(bar)
+        self.finding_label = QLabel("")         # the data check finding shown in this section
+        self.finding_label.setWordWrap(True)
+        self.finding_label.setVisible(False)
+        v.addWidget(self.finding_label)
+        self._finding = None                     # (pid, text, index, offset, colour)
         self.tabs = QTabWidget()
         self.canvas = ProfileCanvas()
         self.table = QTableWidget(0, len(self.COLUMNS))
@@ -343,20 +377,22 @@ class ProfileView(QDockWidget):
         self.canvas.codeRequested.connect(self._code_menu)
         self.remove_left.clicked.connect(lambda: self.dhmRemoved.emit(self.current(), "left"))
         self.remove_right.clicked.connect(lambda: self.dhmRemoved.emit(self.current(), "right"))
+        self.delete_drawn.clicked.connect(lambda: self.drawnDeleted.emit(self.current()))
 
     def set_long_profile(self, rows):
         self.stations = {r.id: r.station for r in rows}
         self.long.set_rows(rows, self.stations.get(self.current()))
 
     def _station_clicked(self, station):
-        if self.stations:
-            pid = min(self.stations, key=lambda k: abs(self.stations[k] - station))
-            self.select(pid)
+        sections = [k for k in self.stations if k in self.ids]      # not the single bed points
+        if sections:
+            self.select(min(sections, key=lambda k: abs(self.stations[k] - station)))
 
-    def set_profiles(self, ids, codes=()):
+    def set_profiles(self, ids, codes=(), drawn=()):
         cur = self.current()
         self.ids = list(ids)
         self.codes = list(codes)
+        self.drawn = set(drawn)
         self.combo.blockSignals(True)
         self.combo.clear()
         for pid in self.ids:
@@ -401,6 +437,34 @@ class ProfileView(QDockWidget):
         self.next_button.setEnabled(0 <= self.combo.currentIndex() < len(self.ids) - 1)
         self.remove_left.setEnabled(any(e.source != "measured" and e.offset < 0 for e in points))
         self.remove_right.setEnabled(any(e.source != "measured" and e.offset > 0 for e in points))
+        self.delete_drawn.setVisible(pid in self.drawn)
+        self._apply_finding(pid)
+
+    def show_finding(self, pid, text, index=-1, offset=None, severity="warning"):
+        """Show a data check finding of section ``pid``: a line with the text, a mark in the drawing and the
+        point selected in the table. It goes away when another section is chosen."""
+        color = {"error": "#c0392b", "warning": "#b9770e"}.get(severity, "#5d6d7e")
+        self._finding = (pid, text, index, offset, color)
+        self._apply_finding(pid)
+
+    def clear_finding(self):
+        self._finding = None
+        self._apply_finding(self.current())
+
+    def _apply_finding(self, pid):
+        f = self._finding if self._finding is not None and self._finding[0] == pid else None
+        self.finding_label.setVisible(f is not None)
+        if f is None:
+            self.canvas.set_finding()
+            return
+        _pid, text, index, offset, color = f
+        self.finding_label.setText("%s  %s" % ("✖" if color == "#c0392b" else "!", text))
+        self.finding_label.setStyleSheet("color: white; background: %s; padding: 3px 6px; border-radius: 3px"
+                                         % color)
+        self.canvas.set_finding(index, offset, color)
+        if 0 <= index < self.table.rowCount():
+            self.table.selectRow(index)
+            self.table.scrollToItem(self.table.item(index, 0))
 
     def _code_menu(self, index, global_pos):
         e = self.canvas.points[index]

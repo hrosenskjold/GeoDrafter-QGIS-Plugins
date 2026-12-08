@@ -21,7 +21,7 @@ CONFIDENCE_COLORS = {"sure": "#2e8b3e", "unsure": "#b9770e", "unknown": "#c0392b
 TYPE_LABELS = {
     "bed": "Bed", "bank_top": "Bank top", "bank_toe": "Bank toe", "water_level": "Water level",
     "terrain": "Terrain", "pipe_invert": "Pipe invert", "pipe_top": "Pipe top", "bridge_deck": "Bridge deck",
-    "weir_crest": "Weir crest", "drain_outlet": "Drain outlet", "staff_gauge": "Staff gauge",
+    "weir_crest": "Weir crest", "drain_outlet": "Drain outlet", "staff_gauge": "Staff gauge", "manhole": "Manhole",
     "knick": "Break point", "other": "Other"}
 
 

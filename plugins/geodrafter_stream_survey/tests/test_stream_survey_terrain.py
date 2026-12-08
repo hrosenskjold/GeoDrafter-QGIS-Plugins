@@ -73,8 +73,9 @@ def test_shifted_transition(profile):
     lower = lambda x, y: sloping(x, y) - 0.25 if y > 0 else sloping(x, y)  # noqa: E731
     ext = extend_profile(profile, lower, ExtensionSettings(transition=3.0))
     left = ext.sides["left"]
-    assert left.status == "shifted" and left.dz == pytest.approx(0.25) and ext.status == "review"
-    assert "review" in left.message
+    # 25 cm is under the warning limit (50 cm): joined with a shifted transition, nothing to review
+    assert left.status == "adjusted" and left.dz == pytest.approx(0.25) and ext.status == "ok"
+    assert "shifted" in left.message and "review" not in left.message
     pts = {round(-e.offset - 3, 2): e for e in ext.raw_samples["left"]}
     # d = 0.4: model 11.02 − 0.25 = 10.77, shift 0.25·(1 − 0.4/3) = 0.21667
     assert pts[0.4].source == "transition" and pts[0.4].z == pytest.approx(10.77 + 0.25 * (1 - 0.4 / 3))
@@ -89,13 +90,21 @@ def test_shifted_transition(profile):
     assert [round(-e.offset - 3, 2) for e in ext.points if e.offset < -3] == [10.0, 3.0]
 
 
-def test_error_limit_no_join(profile):
+def test_warning_and_error_limits_still_join(profile):
+    # over the warning limit (50 cm): joined, to review
     high = lambda x, y: sloping(x, y) + 0.6 if y < 0 else sloping(x, y)  # noqa: E731
     ext = extend_profile(profile, high)
     right = ext.sides["right"]
-    assert right.status == "error" and right.dz == pytest.approx(-0.6) and ext.status == "error"
-    assert "below" in right.message and "not joined" in right.message
-    assert max(e.offset for e in ext.points) == pytest.approx(3.0)     # nothing beyond the bank top
+    assert right.status == "shifted" and right.dz == pytest.approx(-0.6) and ext.status == "review"
+    assert "review" in right.message
+    assert max(e.offset for e in ext.points) > 10                      # extended beyond the bank top
+    # over the error limit (1 m): an error, but the section is extended all the same
+    higher = lambda x, y: sloping(x, y) + 1.2 if y < 0 else sloping(x, y)  # noqa: E731
+    ext = extend_profile(profile, higher)
+    right = ext.sides["right"]
+    assert right.status == "error" and right.dz == pytest.approx(-1.2) and ext.status == "error"
+    assert "below" in right.message
+    assert max(e.offset for e in ext.points) > 10
 
 
 def test_no_data_and_end_of_model(profile):

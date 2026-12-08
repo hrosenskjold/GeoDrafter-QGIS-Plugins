@@ -91,6 +91,8 @@ def parse_float(s, decimal_comma=False):
         if s.count(",") == 1 and s.count(".") >= 1:   # 1.234,5
             s = s.replace(".", "")
         s = s.replace(",", ".")
+    elif s.count(",") == 1 and "." not in s:          # 12,34 in a field of its own: a decimal comma
+        s = s.replace(",", ".")
     m = re.match(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", s)
     if not m:
         return None

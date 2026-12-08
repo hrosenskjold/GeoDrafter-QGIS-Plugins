@@ -132,7 +132,8 @@ def test_group_by_description():
 
 def test_group_by_order_and_gap():
     xs = [0, 1, 2, 3, 4, 60, 61, 62, 63, 90, 150, 151, 152]
-    pts = [P(i, str(i + 1), 0, x) for i, x in enumerate(xs)]
+    # terrain points: groups of only bed and water level points are bed points along the stream, not sections
+    pts = [P(i, str(i + 1), 0, x, t="terrain") for i, x in enumerate(xs)]
     g, u = group_profiles(pts, "auto", max_gap=15)          # numeric names → order
     assert {k: [p.name for p in v] for k, v in g.items()} == {
         "1": ["1", "2", "3", "4", "5"], "2": ["6", "7", "8", "9"], "3": ["11", "12", "13"]}

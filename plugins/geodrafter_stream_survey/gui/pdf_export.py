@@ -25,6 +25,8 @@ def write_sheets(path, sections, title="", water_of=None, transition=0.0, long_r
     w.setTitle(title or "GeoDrafter Stream Survey")
     w.setCreator("GeoDrafter Stream Survey")
     p = QPainter(w)
+    if not p.isActive():      # folder missing, or the PDF is open in a viewer
+        raise OSError(tr("Could not write %s – is the file open in another program?") % path)
     page = w.pageLayout().paintRectPixels(RES)
     width, height = page.width(), page.height()
     today = datetime.date.today().isoformat()
