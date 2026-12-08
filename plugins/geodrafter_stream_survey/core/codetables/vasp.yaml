@@ -203,23 +203,23 @@ codes:
   aliases:
   - RORBRODEK
 - code: BRNTER
-  type: other
+  type: manhole
   description: 'VASP tag 400: manhole, cover (terrain)'
   aliases:
   - BRONDDEKSEL
   role: centerline
 - code: BRNBUND
-  type: other
+  type: manhole
   description: 'VASP tag 401: manhole, bottom'
   aliases:
   - BRONDBUND
 - code: BRNSAND
-  type: other
+  type: manhole
   description: 'VASP tag 402: manhole, sediment level'
   aliases:
   - BRONDSAND
 - code: BRNINDTER
-  type: other
+  type: manhole
   description: 'VASP tag 403: manhole inlet, terrain'
   aliases:
   - BRONDRORINDTERREN
@@ -233,12 +233,12 @@ codes:
   - Materiale
   - Retning
 - code: BRNINDSAND
-  type: other
+  type: manhole
   description: 'VASP tag 405: manhole inlet, sediment level'
   aliases:
   - BRONDRORINDSAND
 - code: BRNUDTER
-  type: other
+  type: manhole
   description: 'VASP tag 406: manhole outlet, terrain'
   aliases:
   - BRONDRORUDTERREN
@@ -252,12 +252,12 @@ codes:
   - Materiale
   - Retning
 - code: BRNUDSAND
-  type: other
+  type: manhole
   description: 'VASP tag 408: manhole outlet, sediment level'
   aliases:
   - BRONDRORUDSAND
 - code: BRNVSP
-  type: other
+  type: manhole
   description: 'VASP tag 409: manhole, water level'
 - code: BRNDRANV
   type: drain_outlet

@@ -5,3 +5,6 @@ per-file-ignores =
     tests/*: E402
     tools/export_public.py: E501
     tools/catchment_data/*: E501
+    # Stream Survey 0.1.2 was developed in the installed plugin folder without the lint check:
+    # 80-odd lines of 111-127 characters. Wrap them and remove this line.
+    plugins/geodrafter_stream_survey/*: E501

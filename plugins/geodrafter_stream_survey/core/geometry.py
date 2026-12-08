@@ -66,9 +66,11 @@ class Location:
 
 
 class Centerline:
-    """A polyline in survey coordinates, oriented downstream."""
+    """A polyline in survey coordinates, oriented downstream – or upstream with ``upstream`` (the
+    stationing then grows upstream). The station follows the line; directions and offsets are always
+    taken looking downstream, so sections, sides and left/right keep their meaning."""
 
-    def __init__(self, coords: Sequence[Tuple[float, float]], station_shift=0.0, source=""):
+    def __init__(self, coords: Sequence[Tuple[float, float]], station_shift=0.0, source="", upstream=False):
         pts = []
         for c in coords:
             c = (float(c[0]), float(c[1]))
@@ -82,6 +84,7 @@ class Centerline:
             self.cum.append(self.cum[-1] + _dist(a, b))
         self.station_shift = float(station_shift)
         self.source = source
+        self.upstream = bool(upstream)
 
     # -- basic --------------------------------------------------------------------
     @property
@@ -89,7 +92,8 @@ class Centerline:
         return self.cum[-1]
 
     def reversed(self):
-        return Centerline(list(reversed(self.coords)), self.station_shift, self.source)
+        """The same line drawn the other way (stationing runs the other way, flow stays)."""
+        return Centerline(list(reversed(self.coords)), self.station_shift, self.source, not self.upstream)
 
     def bind_station(self, x, y, station=0.0):
         """Set the stationing so the point on the line nearest (x, y) has ``station``."""
@@ -117,6 +121,10 @@ class Centerline:
 
     def tangent_at(self, station, window=DEFAULT_TANGENT_WINDOW):
         """Unit downstream direction at a station (chord over ±window)."""
+        t = self._line_direction(station, window)
+        return (-t[0], -t[1]) if self.upstream else t
+
+    def _line_direction(self, station, window):
         s = self.raw(station)
         if window and window > 0:
             lo, hi = max(s - window, 0.0), min(s + window, self.length)
@@ -149,6 +157,8 @@ class Centerline:
                 cross = dx * (y - a[1]) - dy * (x - a[0])
                 best = (d, i, fx, fy, self.cum[i] + t * seg, -math.copysign(d, cross) if d > 0 else 0.0)
         d, i, fx, fy, s, off = best
+        if self.upstream:       # offsets are right of downstream also when the line runs upstream
+            off = -off
         return Location(s + (0.0 if raw else self.station_shift), off, fx, fy, i, d)
 
     def intersect(self, p, direction):
@@ -175,9 +185,27 @@ def _bed_like(p):
     return p.point_type in ("bed", "knick") and p.z is not None
 
 
+def stream_points(points):
+    """The points that lie in the stream, for a centre line without sections: (what they are, [points]) –
+    the bed (and knick) points, else the water level points, else VASP's stream-line points (pipes,
+    manholes). A ditch surveyed as water level plus a point coded 'other' has no bed points, but its water
+    level points lie in the stream all the same."""
+    for what, test in (("bed points", _bed_like),
+                       ("water level points", lambda p: p.point_type == "water_level" and p.z is not None),
+                       ("stream-line points", lambda p: getattr(p, "section_role", "") == "centerline")):
+        found = [p for p in points if test(p)]
+        if len(found) >= 2:
+            return what, found
+    return "", []
+
+
 def bed_trend(centerline, points):
-    """Least-squares fall of bed elevations per metre of station (positive = falls downstream)."""
+    """Least-squares fall of bed elevations per metre of station (positive = falls downstream); the water
+    level points decide when there are no bed points."""
     data = [(centerline.locate(p.x, p.y, raw=True).station, p.z) for p in points if _bed_like(p)]
+    if len(data) < 2:
+        data = [(centerline.locate(p.x, p.y, raw=True).station, p.z) for p in points
+                if p.point_type == "water_level" and p.z is not None]
     if len(data) < 2:
         return None
     n = len(data)
@@ -187,6 +215,11 @@ def bed_trend(centerline, points):
     if sxx < 1e-9:
         return None
     return -sum((d[0] - ms) * (d[1] - mz) for d in data) / sxx
+
+
+def _downstream(centerline):
+    """The line drawn the other way, as a line that runs downstream."""
+    return Centerline(list(reversed(centerline.coords)), centerline.station_shift, centerline.source)
 
 
 def orient_downstream(centerline, points=None, upstream_point=None):
@@ -199,13 +232,13 @@ def orient_downstream(centerline, points=None, upstream_point=None):
     if upstream_point is not None:
         a, b = centerline.coords[0], centerline.coords[-1]
         if _dist(upstream_point, b) < _dist(upstream_point, a):
-            return centerline.reversed(), "reversed: upstream point is nearer the end"
+            return _downstream(centerline), "reversed: upstream point is nearer the end"
         return centerline, "kept: upstream point is nearer the start"
     fall = bed_trend(centerline, points or [])
     if fall is None:
         return centerline, "kept: too few bed points to tell the flow direction"
     if fall < 0:
-        return centerline.reversed(), "reversed: bed rises along the line (%.2f ‰)" % (-fall * 1000)
+        return _downstream(centerline), "reversed: bed rises along the line (%.2f ‰)" % (-fall * 1000)
     return centerline, "kept: bed falls along the line (%.2f ‰)" % (fall * 1000)
 
 
@@ -216,7 +249,9 @@ def centerline_from_points(groups, ungrouped=()):
     knick point, else the middle between the outermost bank tops. With no
     sections, the bed/knick points in survey order are used. For a VASPGPS survey
     the section mid points and the stream-line points (break points, bed points,
-    pipes, manholes) are joined in survey order, as VASPGPS does.
+    pipes, manholes) are joined, as VASPGPS does; the stream-line points are put
+    where they lie along the line through the sections (a crew often measures
+    them after the sections around a bridge, so survey order would zig-zag).
     """
     verts = []
     vasp_style = any(marker_axis(pts) is not None for pts in groups.values())
@@ -224,8 +259,6 @@ def centerline_from_points(groups, ungrouped=()):
         v = marker_midpoint(pts) if vasp_style and marker_axis(pts) is not None else _section_vertex(pts)
         if v is not None:
             verts.append((min(p.seq for p in pts), v))
-    if vasp_style:   # VASPGPS: break points, bed points, pipes and manholes join the stream line too
-        verts += [(p.seq, (p.x, p.y)) for p in ungrouped if getattr(p, "section_role", "") == "centerline"]
     verts.sort()
     coords = [v for _s, v in verts]
     if len(coords) >= 3:
@@ -234,14 +267,50 @@ def centerline_from_points(groups, ungrouped=()):
         chained = _chain(coords)
         if _length(chained) < 0.8 * _length(coords):
             coords = chained
+    if vasp_style:   # VASPGPS: break points, bed points, pipes and manholes join the stream line too
+        extra = [p for p in sorted(ungrouped, key=lambda p: p.seq)
+                 if getattr(p, "section_role", "") == "centerline"]
+        if len(coords) >= 2:
+            keyed = [(_along_polyline(coords, c), i, c) for i, c in enumerate(coords)]
+            keyed += [(_along_polyline(coords, (p.x, p.y)), len(coords) + i, (p.x, p.y))
+                      for i, p in enumerate(extra)]
+            coords = [c for _a, _i, c in sorted(keyed)]
+        else:
+            coords += [(p.x, p.y) for p in extra]
     if len(coords) < 2:
-        coords = [(p.x, p.y) for p in sorted(list(ungrouped) + [q for g in groups.values() for q in g],
-                                             key=lambda p: p.seq) if _bed_like(p)]
+        # no sections (a survey of bed points only): the points in the stream (see stream_points), chained
+        # like the sections when the survey order zig-zags
+        what, pts = stream_points(sorted(list(ungrouped) + [q for g in groups.values() for q in g],
+                                         key=lambda p: p.seq))
+        coords = [(p.x, p.y) for p in pts]
+        if len(coords) >= 3:
+            chained = _chain(coords)
+            if _length(chained) < 0.8 * _length(coords):
+                coords = chained
+        return Centerline(coords, source="surveyed %s" % (what or "bed points"))
     return Centerline(coords, source="surveyed sections")
 
 
 def _length(coords):
     return sum(_dist(a, b) for a, b in zip(coords, coords[1:]))
+
+
+def _along_polyline(coords, xy):
+    """Distance along ``coords`` of the nearest point to ``xy``; before the start and after the end the
+    first and last segments are extended (negative / beyond the length)."""
+    best, at, cum = None, 0.0, 0.0
+    last = len(coords) - 2
+    for i, (a, b) in enumerate(zip(coords, coords[1:])):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        seg = math.hypot(dx, dy)
+        t = ((xy[0] - a[0]) * dx + (xy[1] - a[1]) * dy) / (seg * seg) if seg > 0 else 0.0
+        tc = min(max(t, 0.0), 1.0)
+        d = _dist((a[0] + tc * dx, a[1] + tc * dy), xy)
+        if best is None or d < best:
+            tt = t if (i == 0 and t < 0) or (i == last and t > 1) else tc
+            best, at = d, cum + tt * seg
+        cum += seg
+    return at
 
 
 def _chain(coords):
@@ -275,6 +344,173 @@ def _section_vertex(pts):
 
 # -- grouping into cross-sections -------------------------------------------------------
 
+# VASPGPS surveys: the codes say where a section starts and ends, the geometry says which points belong
+# to it. Crews often measure the bank points of several sections first and the bed later (bridges), or
+# finish one section inside the next, so survey order alone joins the wrong points.
+MARKER_GAP = 4.0          # a longer jump between consecutive points ends a run
+MARKER_TOLERANCE = 1.0    # a run joins a section when it lies this close to the section line …
+MARKER_WIDENING = 0.03    # … plus this much per metre beyond the section's ends …
+MARKER_REACH = 40.0       # … and within this distance of the section's points
+MARKER_MIN_SPREAD = 2.0   # a run without a mid-stream point is a section of its own only this long
+MARKER_MIN_LINE = 1.5     # a run must be this long to have a line other runs can join
+
+
+def _role(p):
+    return getattr(p, "section_role", "")
+
+
+def vasp_section_point(p):
+    """In a VASPGPS survey only section codes (VASP tags 100–199) make sections; intermediate points
+    (2xx: bed points, fixed bed, gauges, inflows …), pipes and manholes are elements of their own, also
+    when they are measured inside a section. Codes that are no VASP codes count as section points."""
+    from . import vasp
+    tag = vasp.tag_for_code(p.code)
+    return tag is None or 100 <= tag < 200
+
+
+def _spread(pts):
+    return max((_dist((a.x, a.y), (b.x, b.y)) for a in pts for b in pts), default=0.0)
+
+
+def _split_mids(run):
+    """A run with several mid-stream points is several sections: cut at the longest step between them."""
+    mids = [i for i, p in enumerate(run) if _role(p) == "section_mid"]
+    if len(mids) < 2:
+        return [run]
+    k = max(range(mids[0] + 1, mids[1] + 1),
+            key=lambda i: _dist((run[i - 1].x, run[i - 1].y), (run[i].x, run[i].y)))
+    return _split_mids(run[:k]) + _split_mids(run[k:])
+
+
+def _split_turn(run, min_part=3, min_length=1.5, offset=0.4):
+    """A run that crosses the stream and comes back on a parallel line (two sections in one go, e.g. both
+    faces of a bridge) is cut where it turns."""
+    if len(run) < 2 * min_part:
+        return [run]
+    c, u = _principal_axis(run)
+    if u is None:
+        return [run]
+    t = [(p.x - c[0]) * u[0] + (p.y - c[1]) * u[1] for p in run]
+    for k in (max(range(len(t)), key=t.__getitem__), min(range(len(t)), key=t.__getitem__)):
+        a, b = run[:k + 1], run[k + 1:]
+        if len(a) < min_part or len(b) < min_part or _spread(a) < min_length or _spread(b) < min_length:
+            continue
+        ca, ua = _principal_axis(a)
+        if ua is not None and sum(abs((p.x - ca[0]) * ua[1] - (p.y - ca[1]) * ua[0]) for p in b) / len(b) > offset:
+            return [a] + _split_turn(b)
+    return [run]
+
+
+def _marker_runs(pts):
+    """Section points in survey order cut into runs: a start code begins a run, an end code closes it, a
+    long jump cuts it; KILL drops the section being measured – everything since its start code, also the
+    runs a long jump has cut off it. Returns (runs, dropped points)."""
+    runs, cur, dropped = [], [], []
+    open_from = None          # index in runs of the first run of the section being measured (start code seen)
+    for p in pts:
+        role = _role(p)
+        if role == "kill":
+            if open_from is not None:
+                dropped += [q for r in runs[open_from:] for q in r]
+                del runs[open_from:]
+            dropped += cur + [p]
+            cur = []
+            open_from = None
+            continue
+        if role == "centerline" or p.point_type not in SECTION_TYPES or not vasp_section_point(p):
+            continue
+        if cur and (role == "section_start" or _dist((cur[-1].x, cur[-1].y), (p.x, p.y)) > MARKER_GAP):
+            runs.append(cur)
+            cur = []
+        if role == "section_start":
+            open_from = len(runs)
+        cur.append(p)
+        if role == "section_end":
+            runs.append(cur)
+            cur = []
+            open_from = None
+    if cur:
+        runs.append(cur)
+    return [piece for r in runs for part in _split_mids(r) for piece in _split_turn(part)], dropped
+
+
+class _MarkerSection:
+    def __init__(self, pts):
+        self.pts = list(pts)
+        self.refit()
+
+    def refit(self):
+        self.c, self.u = _principal_axis(self.pts)
+        self.mid = any(_role(p) == "section_mid" for p in self.pts)
+        self.spread = _spread(self.pts)
+        if self.u is not None:
+            al = [self.along(p) for p in self.pts]
+            self.lo, self.hi = min(al), max(al)
+
+    def along(self, p):
+        return (p.x - self.c[0]) * self.u[0] + (p.y - self.c[1]) * self.u[1]
+
+    def fit(self, run):
+        """How far the run lies from the section line, relative to the allowed distance (≤ 1 joins)."""
+        if self.u is None or min(_dist((p.x, p.y), (q.x, q.y)) for p in run for q in self.pts) > MARKER_REACH:
+            return None
+        worst = 0.0
+        for p in run:
+            a = self.along(p)
+            lateral = abs((p.x - self.c[0]) * self.u[1] - (p.y - self.c[1]) * self.u[0])
+            worst = max(worst, lateral / (MARKER_TOLERANCE + MARKER_WIDENING * max(0.0, self.lo - a, a - self.hi)))
+        return worst
+
+
+def _group_markers(pts, min_points):
+    """VASPGPS sections: the runs are joined pairwise, best fit first, while one lies on the other's line
+    (a section has at most one mid-stream point; only a run long enough to have a line takes others).
+    Joined runs with a mid-stream point, or long enough, are the sections."""
+    runs, dropped = _marker_runs(pts)
+    clusters = [_MarkerSection(r) for r in runs]
+
+    def score(a, b):
+        if a.mid and b.mid:
+            return None
+        fits = [host.fit(guest.pts) for host, guest in ((a, b), (b, a)) if host.spread >= MARKER_MIN_LINE]
+        fits = [f for f in fits if f is not None and f <= 1.0]
+        return min(fits) if fits else None
+
+    scores = {}
+    for i, a in enumerate(clusters):
+        for b in clusters[i + 1:]:
+            f = score(a, b)
+            if f is not None:
+                scores[(id(a), id(b))] = (f, a, b)
+    while scores:
+        _f, a, b = min(scores.values(), key=lambda v: v[0])
+        a.pts.extend(b.pts)
+        a.refit()
+        clusters.remove(b)
+        scores = {k: v for k, v in scores.items() if v[1] not in (a, b) and v[2] not in (a, b)}
+        for c in clusters:
+            if c is not a:
+                f = score(a, c)
+                if f is not None:
+                    scores[(id(a), id(c))] = (f, a, c)
+    sections = [c for c in clusters if len(c.pts) >= min_points and (c.mid or c.spread >= MARKER_MIN_SPREAD)]
+    groups = {}
+    for s in sorted(sections, key=lambda s: min(p.seq for p in s.pts)):
+        groups["%d" % (len(groups) + 1)] = sorted(s.pts, key=lambda p: p.seq)
+    taken = {id(p) for s in sections for p in s.pts} | {id(p) for p in dropped}
+    return groups, [p for p in pts if id(p) not in taken]
+
+
+BED_ONLY_TYPES = ("bed", "water_level")
+
+
+def bed_only(points):
+    """True when the survey's section points are only bed and water level points (a ditch surveyed along
+    its bed): nothing measures across the stream, so there are no cross-sections to build."""
+    types = {p.point_type for p in points if p.point_type in SECTION_TYPES}
+    return bool(types) and types <= set(BED_ONLY_TYPES)
+
+
 def group_profiles(points: List[SurveyPoint], method="auto", pattern=None, max_gap=15.0, min_points=3,
                    attributes=DEFAULT_PROFILE_ATTRIBUTES):
     """Group points into cross-sections.
@@ -284,16 +520,22 @@ def group_profiles(points: List[SurveyPoint], method="auto", pattern=None, max_g
                       default "Profil"/"Profile", as in the Emlid code library)
       "name"        – section id from the point name (default pattern: "P12-03" → "P12")
       "description" – section id from the description ("P12", "Profil 12" → "12")
-      "markers"     – by start/end codes (VASP: a section runs from its start point to its
-                      end point; points outside belong to no section)
+      "markers"     – by start/end codes and geometry (VASP: start and end codes bound a
+                      section, the points on its line across the stream belong to it, also
+                      when they were measured out of order)
+      "none"        – no sections: every point is a single point (a survey of bed points only;
+                      sections can be drawn on the map, see ``drawn.py``)
       "auto"        – "attribute" when most section points carry it, else "markers" when the
-                      survey has start and end codes, else "name" when
+                      survey has start and end codes, else "none" when the section points are
+                      only bed and water level points, else "name" when
                       most names match, else by survey order: a new
                       section starts where the jump to the next point exceeds
                       ``max_gap`` metres.
     Points of types that are never part of a section on their own (structures,
     drains) stay in a section when they belong to it by name. Groups with fewer
-    than ``min_points`` points are returned as ungrouped.
+    than ``min_points`` points are returned as ungrouped, and so are groups by
+    survey order with only bed and water level points (bed points along the
+    stream, not a section across it).
     Returns (groups {id: [points in survey order]}, ungrouped [points]).
     """
     pts = sorted(points, key=lambda p: p.seq)
@@ -309,6 +551,8 @@ def group_profiles(points: List[SurveyPoint], method="auto", pattern=None, max_g
             method = "attribute"
         elif starts >= 1 and ends >= 1:
             method = "markers"
+        elif bed_only(pts):
+            method = "none"
         else:
             method = "name" if pts and matched >= 0.6 * len(pts) else "order"
     groups: Dict[str, List[SurveyPoint]] = {}
@@ -330,29 +574,10 @@ def group_profiles(points: List[SurveyPoint], method="auto", pattern=None, max_g
             else:
                 ungrouped.append(p)
     elif method == "markers":
-        # VASPGPS: start … end is one section; gauges, inflows and other single points measured in between
-        # are separate elements; KILL cancels the section being measured
-        current = None
-        n = 0
-        for p in pts:
-            role = getattr(p, "section_role", "")
-            if role == "kill":
-                current = None                       # the cancelled points belong to nothing
-                continue
-            if role == "section_start":
-                if current:
-                    groups["%d" % n] = current
-                n += 1
-                current = [p]
-            elif current is not None and p.point_type in SECTION_TYPES and role != "centerline":
-                current.append(p)
-                if role == "section_end":
-                    groups["%d" % n] = current
-                    current = None
-            else:
-                ungrouped.append(p)
-        if current:
-            groups["%d" % n] = current
+        # VASPGPS: start and end codes bound a section, gauges, inflows and other single points are
+        # separate elements, KILL cancels the run being measured; which points form a section is decided
+        # by the geometry (see _group_markers)
+        groups, ungrouped = _group_markers(pts, min_points)
     elif method == "order":
         current: List[SurveyPoint] = []
         n = 0
@@ -364,6 +589,11 @@ def group_profiles(points: List[SurveyPoint], method="auto", pattern=None, max_g
             current.append(p)
         if current:
             groups["%d" % (n + 1)] = current
+        for k in [k for k, v in groups.items()
+                  if all(p.point_type in BED_ONLY_TYPES for p in v if p.point_type in SECTION_TYPES)]:
+            ungrouped.extend(groups.pop(k))
+    elif method == "none":
+        ungrouped = list(pts)
     else:
         raise ValueError("Unknown grouping method '%s'" % method)
     for k in [k for k, v in groups.items() if len(v) < min_points]:
@@ -579,4 +809,4 @@ def survey_geometry(points, centerline_coords=None, grouping="auto", pattern=Non
 __all__ = ["Centerline", "Location", "Profile", "ProfilePoint", "LocatedPoint", "GeometryError",
            "group_profiles", "build_profile", "build_profiles", "centerline_from_points",
            "orient_downstream", "bed_trend", "locate_points", "profile_spacing", "survey_geometry",
-           "section_station"]
+           "section_station", "bed_only"]

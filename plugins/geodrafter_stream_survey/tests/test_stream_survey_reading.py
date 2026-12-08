@@ -292,7 +292,8 @@ def test_dxf_without_points_warns():
 # --- code tables -------------------------------------------------------------------
 
 def test_standard_table_covers_all_types(table):
-    assert {e.point_type for e in table.entries} == set(POINT_TYPES)
+    # manholes have no code in the standard table (they come with the VASP codes, see vasp.yaml)
+    assert {e.point_type for e in table.entries} == set(POINT_TYPES) - {"manhole"}
     assert table.classify("kk")[0] == "bank_top"           # not case sensitive
     assert table.classify("KK-3")[0] == "bank_top"         # prefix match, rest not a letter
     assert table.classify("BRO")[0] == "bridge_deck"       # not B + "RO"

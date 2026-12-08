@@ -83,7 +83,7 @@ def test_mike_cross_sections_markers():
     assert b1[1] == "Testå" and float(b1[2]) == pytest.approx(0.0, abs=0.01)
     n = int(re.search(r"PROFILE\s+(\d+)", blocks[0]).group(1))
     rows = [ln for ln in b1 if "<#" in ln]
-    assert len(rows) == n == 9
+    assert len(rows) == n == 7          # 9 points; the two water level points are not part of the shape
     marks = [int(re.search(r"<#(\d+)>", ln).group(1)) for ln in rows]
     assert marks.count(1) == 1 and marks.count(2) == 1 and marks.count(4) == 1
     z = [float(ln.split()[1]) for ln in rows]
@@ -129,3 +129,33 @@ def test_exports_from_the_plugin(qapp, tmp_path):
     plugin.unload()
     QgsProject.instance().removeAllMapLayers()
     QgsProject.instance().layerTreeRoot().removeAllChildren()
+
+
+@needs_qgis
+def test_vex_export_without_terrain(qapp, tmp_path):
+    """The VASP file is written from the surveyed sections; the terrain step can be skipped."""
+    from qgis.gui import QgsMapCanvas
+    from qgis_fakes import fake_iface
+    import geodrafter_stream_survey as pkg
+    from geodrafter_stream_survey.core import vex
+
+    plugin = pkg.classFactory(fake_iface(QgsMapCanvas(), None))
+    plugin.initGui()
+    plugin.toggle(True)
+    d = plugin.dock
+    d.file_edit.setText(EMLID)
+    d.gpkg_edit.setText(str(tmp_path / "v.gpkg"))
+    d.cl_build.setChecked(True)
+    for step in ("import", "centerline", "profiles"):
+        plugin.run_step(step)
+    plugin.skip_terrain()
+    assert "terrain" in plugin.state.done and "terrain" in plugin.state.skipped_steps()
+    assert not plugin.state.extended
+    d.river_edit.setText("Testå")
+    path = plugin.export_to("vex", str(tmp_path / "t.vex"))
+    vf = vex.read_vex(path)
+    assert len(vf.sections) == 2 and all(len(s.points) >= 5 for s in vf.sections)
+    assert vf.sections[0].station < vf.sections[1].station
+    assert "2 cross-sections" in d.export_summary.text() or "2 tværprofiler" in d.export_summary.text()
+    assert "export" in plugin.state.done
+    plugin.unload()

@@ -13,10 +13,10 @@ measured bank top on each side, along the section line:
 * **Join at the bank top.** dz = measured bank top − terrain model there.
   |dz| ≤ ``tolerance`` (10 cm): the terrain samples are used directly.
   Larger: the terrain is shifted by dz at the bank top, tapering linearly to no
-  shift over the ``transition`` zone (3 m), and the section is marked for
-  review. |dz| > ``error_limit`` (50 cm): nothing is joined on that side and
-  the section is an error (typically a wrong code, dense vegetation or a new
-  ditch).
+  shift over the ``transition`` zone (3 m). The section is always extended;
+  |dz| > ``warn_limit`` (50 cm) marks it for review, |dz| > ``error_limit``
+  (1 m) makes it an error (typically a wrong code, dense vegetation or a new
+  ditch) – still extended, so it can be judged in the profile view.
 * **Thinning** to break points with a ``thin_tolerance`` of 2 cm
   (Douglas–Peucker on offset/elevation), so a section does not get 25 terrain
   points. The outer end point is always kept.
@@ -26,7 +26,10 @@ measured bank top on each side, along the section line:
   part of the joined section by default (``control_points="check"``); their
   difference to the terrain model is reported per section. With
   ``control_points="keep"`` they stay in the section and the extension starts
-  beyond the outermost measured point on that side.
+  beyond the outermost measured point on that side. Section start and end
+  points (VASP start/end codes) always stay: they bound the measured section.
+  Other measured points beyond the bank top stay too; terrain-model samples
+  start beyond the outermost measured point on that side.
 * **No bank top on a side** (the surveyor stopped part-way up the bank, or the
   code was missed): the extension starts at the outermost measured point on
   the bank (bank toe, break point, terrain or other – never bed, water level or
@@ -47,8 +50,9 @@ SOURCE_DHM = "dhm"
 SOURCE_TRANSITION = "transition"
 
 STATUS_OK = "ok"                # joined directly
-STATUS_SHIFTED = "shifted"      # joined with a shifted transition – review
-STATUS_ERROR = "error"          # difference over the error limit – not joined
+STATUS_ADJUSTED = "adjusted"    # joined with a shifted transition, difference within the warning limit
+STATUS_SHIFTED = "shifted"      # joined with a shifted transition, difference over the warning limit – review
+STATUS_ERROR = "error"          # joined, but the difference is over the error limit – check it
 STATUS_NO_BANK = "no_bank_top"  # no bank top and no bank point on that side – not extended
 STATUS_FROM_OUTER = "from_outer_point"  # no bank top: extended from the outermost bank point – review
 STATUS_NO_DATA = "no_data"      # terrain model has no value at the bank top
@@ -62,7 +66,8 @@ class ExtensionSettings:
     step: float = 0.4             # sampling distance [m]
     tolerance: float = 0.10       # direct join up to this |dz| [m]
     transition: float = 3.0       # transition zone [m]
-    error_limit: float = 0.50     # no join above this |dz| [m]
+    warn_limit: float = 0.50      # a warning above this |dz| [m]
+    error_limit: float = 1.00     # an error above this |dz| [m] (the section is extended all the same)
     thin_tolerance: float = 0.02  # thinning tolerance [m]
     control_points: str = "check"  # "check" or "keep"
     dhm_version: str = ""         # e.g. "DHM/Terræn 0,4 m 2023"
@@ -72,8 +77,8 @@ class ExtensionSettings:
             raise ValueError("Extension length must be 5–50 m (got %g)" % self.length)
         if self.step <= 0 or self.step > self.length:
             raise ValueError("Sampling distance must be > 0 and ≤ the length")
-        if not 0 <= self.tolerance <= self.error_limit:
-            raise ValueError("Tolerance must be between 0 and the error limit")
+        if not 0 <= self.tolerance <= self.warn_limit <= self.error_limit:
+            raise ValueError("Limits must grow: direct join ≤ warning limit ≤ error limit")
         if self.transition < 0:
             raise ValueError("Transition zone cannot be negative")
         if self.control_points not in ("check", "keep"):
@@ -92,6 +97,7 @@ class ExtPoint:
     point: object = None          # the SurveyPoint for measured points
     dhm_version: str = ""
     shift: float = 0.0            # applied terrain shift (transition points)
+    in_line: bool = True          # part of the section's shape (a water level point gives the water level only)
 
     @property
     def name(self):
@@ -239,7 +245,8 @@ def extend_profile(profile, terrain: Callable, settings: ExtensionSettings = Non
     banks = {s: _outermost(profile.points, s, ("bank_top",)) for s in ("left", "right")}
     for pp in profile.points:
         p = pp.point
-        if p.point_type == "terrain" and st.control_points == "check":
+        if p.point_type == "terrain" and st.control_points == "check" and \
+                getattr(p, "section_role", "") not in ("section_start", "section_end"):
             bank = banks["left" if pp.offset < 0 else "right"]
             if bank is not None and abs(pp.offset) > abs(bank.offset):
                 dhm = terrain(p.x, p.y)
@@ -278,20 +285,17 @@ def extend_profile(profile, terrain: Callable, settings: ExtensionSettings = Non
             result.sides[side] = SideResult(side, STATUS_NO_DATA, join_offset=soff, message=msg)
             continue
         dz = sz - dhm0
-        if abs(dz) > st.error_limit:
-            result.sides[side] = SideResult(
-                side, STATUS_ERROR, dz, soff,
-                message="%s bank top is %.2f m %s the terrain model (limit %.2f m) – not joined; "
-                        "check the code, vegetation or a new ditch." % (
-                            side.capitalize(), abs(dz), "above" if dz > 0 else "below", st.error_limit))
-            continue
-        shifted = abs(dz) > st.tolerance
+        shifted = abs(dz) > st.tolerance          # always joined; the limits only decide the finding
+        warn, big = abs(dz) > st.warn_limit, abs(dz) > st.error_limit
         n = int(math.floor(st.length / st.step + 1e-9))
         dists = [k * st.step for k in range(1, n + 1)]
         if dists[-1] < st.length - 1e-9:
             dists.append(st.length)
         if shifted and 0 < st.transition < st.length and all(abs(d - st.transition) > 1e-9 for d in dists):
             dists = sorted(dists + [st.transition])        # a sample exactly at the end of the transition
+        # measured points beyond the join (break points, bank toe …) stay; the terrain model starts after them
+        beyond = [abs(m.offset) for m in measured if (m.offset < 0) == (side == "left") and m.z is not None]
+        inner = max(beyond, default=abs(soff))
         samples = []
         stopped = False
         for d in dists:
@@ -302,6 +306,8 @@ def extend_profile(profile, terrain: Callable, settings: ExtensionSettings = Non
                 break
             shift = dz * max(0.0, 1.0 - d / st.transition) if shifted and st.transition > 0 else 0.0
             src = SOURCE_TRANSITION if shifted and d < st.transition - 1e-9 else SOURCE_DHM
+            if abs(soff + sign * d) <= inner + 1e-9:
+                continue
             samples.append(ExtPoint(soff + sign * d, z + shift, x, y, src, "terrain",
                                     dhm_version=st.dhm_version, shift=shift))
         # thinning: the join point (measured) is the anchor; keep the transition end and the outer end
@@ -318,14 +324,25 @@ def extend_profile(profile, terrain: Callable, settings: ExtensionSettings = Non
         if from_outer:
             msg = "No bank top on the %s side – extended from the outermost point %s (%.2f m), review." % (
                 side, bank.point.name or "?", abs(bank.offset))
-        if shifted:
-            shift_msg = "%s side: terrain model differs %.2f m at the join – shifted over %.1f m, review." % (
+        if big:
+            shift_msg = ("%s bank top is %.2f m %s the terrain model (over %.2f m) – extended, but check the "
+                         "code, vegetation or a new ditch." % (side.capitalize(), abs(dz),
+                                                               "above" if dz > 0 else "below", st.error_limit))
+        elif warn:
+            shift_msg = ("%s side: terrain model differs %.2f m at the join (over %.2f m) – shifted over "
+                         "%.1f m, review." % (side.capitalize(), dz, st.warn_limit, st.transition))
+        elif shifted:
+            shift_msg = "%s side: terrain model differs %.2f m at the join – shifted over %.1f m." % (
                 side.capitalize(), dz, st.transition)
+        else:
+            shift_msg = ""
+        if shift_msg:
             msg = (msg + " " if msg else "") + shift_msg
         if stopped:
             msg = (msg + " " if msg else "") + "Terrain model ends after %.1f m on the %s side." % (
                 (samples[-1].offset - soff) * sign if samples else 0.0, side)
-        status = STATUS_FROM_OUTER if from_outer else (STATUS_SHIFTED if shifted else STATUS_OK)
+        status = (STATUS_ERROR if big else STATUS_FROM_OUTER if from_outer else STATUS_SHIFTED if warn
+                  else STATUS_ADJUSTED if shifted else STATUS_OK)
         result.sides[side] = SideResult(side, status, dz, soff,
                                         len(samples), len(kept), msg)
         (left_ext if side == "left" else right_ext).extend(kept)
@@ -339,6 +356,12 @@ class _PP:
     def __init__(self, e):
         self.point = e.point
         self.offset = e.offset
+
+
+def shape_points(points):
+    """The points that make the section's shape (station/elevation), left → right: those with an elevation
+    that are part of the line – water level points are left out unless the user includes them."""
+    return [e for e in points if e.z is not None and getattr(e, "in_line", True)]
 
 
 def extend_profiles(profiles, terrain, settings=None):
