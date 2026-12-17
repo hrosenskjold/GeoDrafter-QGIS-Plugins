@@ -1,4 +1,6 @@
-# GeoDrafter Catchment
+# GeoDrafter Catchment in Denmark
+
+**Denmark only.** There is no data for other countries.
 
 **Click a position, get the area that drains to it.** For QGIS 4 (Qt6) and QGIS 3.40 or newer. The plugin reads precomputed flow directions, so the catchment comes at once – there is no terrain model to fetch, nothing to compute first and no other plugin to install.
 
