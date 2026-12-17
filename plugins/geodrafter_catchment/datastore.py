@@ -55,7 +55,8 @@ class DataStore:
 
     def cache_dir(self):
         root = self._cache_root or os.path.join(QgsApplication.qgisSettingsDirPath(), "geodrafter_catchment")
-        key = hashlib.sha1(self.source().encode("utf-8")).hexdigest()[:10]
+        # a short folder name per data source, not a security use of the hash
+        key = hashlib.sha1(self.source().encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
         return os.path.join(root, key)
 
     # -- index -----------------------------------------------------------------------------

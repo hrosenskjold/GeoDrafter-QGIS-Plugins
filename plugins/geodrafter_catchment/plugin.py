@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Henrik Rosenskjold (GISkon)
-"""GeoDrafter Catchment – click a position, get the area that drains to it."""
+"""GeoDrafter Catchment in Denmark – click a position, get the area that drains to it."""
 
 import datetime
 import math
@@ -23,7 +23,7 @@ from . import foundation
 from .geodrafter_common import PUBLISH_AVAILABLE, share_as_web_map, show_about
 from .geodrafter_common.toolbar import add_to_menu, add_to_toolbar, remove_actions
 
-PLUGIN_NAME = "GeoDrafter Catchment"
+PLUGIN_NAME = "GeoDrafter Catchment in Denmark"
 SETTING_ONLINE_OK = "geodrafter/catchment/online_ok"
 SETTING_SNAP = "geodrafter/catchment/snap"
 SETTING_TOLERANCE = "geodrafter/catchment/tolerance_m"
@@ -75,9 +75,9 @@ class GeoDrafterCatchmentPlugin:
         self.panel_action.setObjectName("GeoDrafterCatchmentAction")
         self.panel_action.setCheckable(True)
         self.panel_action.setToolTip(tr(
-            "GeoDrafter Catchment – click a position and get the area that drains to it"))
+            "GeoDrafter Catchment in Denmark – click a position and get the area that drains to it"))
         self.panel_action.toggled.connect(self.show_panel)
-        about = QAction(tr("About GeoDrafter Catchment"), window)
+        about = QAction(tr("About GeoDrafter Catchment in Denmark"), window)
         about.triggered.connect(lambda: show_about(window, self.plugin_dir))
         entries = [self.panel_action]
         if PUBLISH_AVAILABLE:
@@ -199,7 +199,7 @@ class GeoDrafterCatchmentPlugin:
             return True
         answer = QMessageBox.question(
             self.iface.mainWindow(), PLUGIN_NAME,
-            tr("GeoDrafter Catchment works on precomputed flow directions that are downloaded "
+            tr("GeoDrafter Catchment in Denmark works on precomputed flow directions that are downloaded "
                "from\n{}\n\nNothing about you or your project is sent. Look for data there?")
             .format(self.store.source()))
         if answer != QMessageBox.StandardButton.Yes:
