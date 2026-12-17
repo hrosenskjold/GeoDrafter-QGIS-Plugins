@@ -2,7 +2,7 @@
 
 **Click a position, get the area that drains to it.** For QGIS 4 (Qt6) and QGIS 3.40 or newer. The plugin reads precomputed flow directions, so the catchment comes at once – there is no terrain model to fetch, nothing to compute first and no other plugin to install.
 
-Experimental: first version. Run against the published data in QGIS 3.44 and QGIS 4.2.
+Run against the published data in QGIS 3.44 and QGIS 4.2.
 
 ## Use
 
@@ -12,7 +12,7 @@ Experimental: first version. Run against the published data in QGIS 3.44 and QGI
 
 Right click or Esc ends the tool. **Keep earlier catchments in the layer** decides whether a new click adds to the layer or replaces what is there. The layer is a temporary layer: save it (right click ▸ Make Permanent) if you want to keep it.
 
-The first time you click in an area, the plugin asks before it downloads the data for it. The data is kept in your QGIS profile and only downloaded once.
+The first time you click in an area, the plugin asks before it downloads the data for it (about 230 MB for Denmark). The data is kept in your QGIS profile and only downloaded once.
 
 ### Snap to stream
 
